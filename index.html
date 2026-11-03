@@ -1295,7 +1295,7 @@ async function guardarEdicion(){
   const btn = document.getElementById('btnGuardarEdicion');
   btn.disabled = true; btn.textContent = 'Guardando…';
   try{
-    await apiPost({
+    const rEd = await apiPost({
       action: 'editarGasto',
       hoja: original.hoja,
       fila: original.fila,
@@ -1304,7 +1304,7 @@ async function guardarEdicion(){
       valorOriginal: original.valor,
       nuevaFecha, nuevoTipo, nuevoValor, nuevoObs, nuevoObs2: ''
     });
-    toast('Registro actualizado', 'ok');
+    toast(rEd.deudaAviso || 'Registro actualizado', rEd.deudaAviso ? 'err' : 'ok');
     cerrarEdicion();
     delete catCache[original.hoja];
     cargarUltimos();
@@ -1323,7 +1323,7 @@ async function eliminarRegistro(){
   const btn = document.getElementById('btnEliminarEdicion');
   btn.disabled = true; btn.textContent = 'Eliminando…';
   try{
-    await apiPost({
+    const rDel = await apiPost({
       action: 'eliminarGasto',
       hoja: original.hoja,
       fila: original.fila,
@@ -1331,7 +1331,7 @@ async function eliminarRegistro(){
       tipoOriginal: original.tipo,
       valorOriginal: original.valor
     });
-    toast('Registro eliminado', 'ok');
+    toast(rDel.deudaAviso || 'Registro eliminado', rDel.deudaAviso ? 'err' : 'ok');
     cerrarEdicion();
     delete catCache[original.hoja];
     cargarUltimos();
