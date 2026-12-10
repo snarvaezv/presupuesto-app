@@ -202,6 +202,15 @@
   .pareto-legend .lg-ing{width:16px; height:0; border-top:2.5px solid var(--ok);}
   .pareto-legend .lg-pre{width:16px; height:0; border-top:2.5px solid #E08A1E;}
 
+  /* ---------- Categorías (Ajustes) ---------- */
+  .cat-row{display:flex; align-items:center; gap:10px; padding:9px 2px; border-bottom:1px solid var(--line); font-size:14px;}
+  .cat-row:last-child{border-bottom:0;}
+  .cat-row .nm{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:var(--ink);}
+  .cat-row .tp{font-size:11px; font-weight:700; letter-spacing:.04em; color:var(--primary); background:var(--primary-tint); border-radius:6px; padding:2px 7px;}
+  .cat-row .pr{font-family:'IBM Plex Mono',monospace; font-size:12.5px; color:var(--ink-soft); min-width:84px; text-align:right;}
+  #catLista{max-height:260px; overflow:auto; margin-bottom:6px;}
+  .cat-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:end;}
+
   /* ---------- Dona y Presupuesto vs gastado ---------- */
   #pieChart svg{display:block; width:200px; height:200px; margin:0 auto; overflow:visible;}
   .pie-slice{cursor:pointer; transition:opacity .15s ease, transform .15s ease; transform-origin:100px 100px;}
@@ -381,8 +390,22 @@
         <label>Categoría</label>
         <select id="fTipo" onchange="onTipoChange()"></select>
         <div id="customCatWrap" class="hidden">
-          <input type="text" id="fTipoCustom" placeholder="Nombre de la categoría nueva" style="margin-top:8px;">
-          <div class="help-text">Se guardará en tu Excel tal cual la escribas. No aparecerá en el resumen de presupuesto hasta que agregues esta categoría manualmente a las columnas de presupuesto (H) y Pareto (M) en tu Sheet.</div>
+          <input type="text" id="fTipoCustom" placeholder="Nombre de la categoría nueva" maxlength="40" autocomplete="off" style="margin-top:8px;">
+          <div class="cat-grid" style="margin-top:2px;">
+            <div>
+              <label>Tipo</label>
+              <select id="fTipoCat">
+                <option value="CV">CV · Variable</option>
+                <option value="CF">CF · Fijo</option>
+                <option value="CG">CG · Como "Abuela"</option>
+              </select>
+            </div>
+            <div>
+              <label>Presupuesto del mes</label>
+              <div class="valor-wrap"><span>$</span><input type="number" id="fPresCat" inputmode="decimal" placeholder="0" min="0"></div>
+            </div>
+          </div>
+          <div class="help-text">Se crea también en la tabla de presupuesto de ese mes en tu Sheet y el gasto queda registrado en ella.</div>
         </div>
 
         <label>Valor (COP)</label>
@@ -476,6 +499,30 @@
         <button class="btn-primary" onclick="guardarConfig()">Guardar</button>
         <button class="btn-secondary" onclick="probarConexion()">Probar conexión</button>
         <div class="help-text">Esta URL viene de: Extensiones → Apps Script → Implementar → Nueva implementación, en tu Google Sheet de presupuesto. El token es el que definiste en la línea <code>var TOKEN = '...'</code> del script.</div>
+      </div>
+
+      <div class="section-title">Categorías</div>
+      <div class="card">
+        <div class="help-text" id="catMesLbl" style="margin-top:0">Cargando categorías…</div>
+        <div id="catLista"></div>
+        <label>Nombre de la categoría nueva</label>
+        <input type="text" id="ncNombre" placeholder="Ej. Viaje Cartagena" maxlength="40" autocomplete="off">
+        <div class="cat-grid">
+          <div>
+            <label>Tipo</label>
+            <select id="ncTipo">
+              <option value="CV">CV · Variable</option>
+              <option value="CF">CF · Fijo</option>
+              <option value="CG">CG · Como "Abuela"</option>
+            </select>
+          </div>
+          <div>
+            <label>Presupuesto del mes</label>
+            <div class="valor-wrap"><span>$</span><input type="number" id="ncPresupuesto" inputmode="decimal" placeholder="0" min="0"></div>
+          </div>
+        </div>
+        <button class="btn-primary" id="btnCrearCat" onclick="crearCategoriaHandler()">Agregar categoría</button>
+        <div class="help-text">Se agrega a la tabla de presupuesto del mes en tu Sheet (con sus fórmulas) y aparece al instante en Registrar y en el Resumen. Los meses nuevos que crees desde aquí la heredan del mes anterior. El presupuesto se puede cambiar después en la columna J del Sheet.</div>
       </div>
 
       <div class="section-title">Mes nuevo</div>
@@ -646,7 +693,9 @@ async function apiPost(payload){
     setConnStatus('ok');
   }catch(e){
     setConnStatus('err');
-    throw new Error('Sin conexión con Google Sheets');
+    const eRed = new Error('Sin conexión con Google Sheets');
+    eRed.red = true;
+    throw eRed;
   }
   if(!json.ok) throw new Error(json.error || 'Error desconocido');
   return json;
@@ -687,6 +736,7 @@ function showView(name){
   if(name==='registrar') cargarUltimos();
   if(name==='resumen') cargarResumen();
   if(name==='deuda') cargarDeuda();
+  if(name==='ajustes') cargarCategoriasAjustes();
 }
 
 /* ---------------- Registrar ---------------- */
@@ -756,26 +806,42 @@ async function guardarRegistro(){
   const payload = { action:'gasto', sheet, fecha, tipo, valor, obs, obs2, idem: generarIdem() };
 
   const btn = document.getElementById('btnGuardar');
+  if(btn.disabled) return; // evita doble toque
   btn.disabled = true; btn.textContent = 'Guardando…';
 
   const esCustom = document.getElementById('fTipo').value === '__custom__';
+  // Categoría nueva: primero se crea en el Sheet (si no existe) y luego se guarda el gasto.
+  const catPayload = esCustom ? {
+    action:'crearCategoria', sheet, nombre: tipo,
+    tipo: document.getElementById('fTipoCat').value,
+    presupuesto: parseFloat(document.getElementById('fPresCat').value) || 0,
+    idem: generarIdem()
+  } : null;
+  let catCreada = false;
 
   try{
+    if(catPayload){ await apiPost(catPayload); catCreada = true; }
     const r = await apiPost(payload);
     toast(`Guardado en ${sheet}, fila ${r.fila}`, 'ok');
-    if(esCustom) addCustomCategoria(tipo);
     limpiarFormulario();
     delete catCache[sheet];
     poblarCategorias();
     cargarUltimos();
   }catch(e){
-    const pending = await getPending();
-    pending.push(payload);
-    await setPending(pending);
-    if(esCustom) addCustomCategoria(tipo);
-    toast('Sin conexión: guardado localmente, se sincronizará luego', 'warn');
-    limpiarFormulario();
-    poblarCategorias();
+    // Error del servidor al crear la categoría (nombre reservado, hoja inexistente…): se avisa y no se guarda nada.
+    if(catPayload && !catCreada && !e.red){ toast(e.message, 'err'); return; }
+    try{
+      const pending = await getPending();
+      if(catPayload && !catCreada) pending.push(catPayload);
+      pending.push(payload);
+      await setPending(pending);
+      if(esCustom) addCustomCategoria(tipo);
+      toast('Sin conexión: guardado localmente, se sincronizará luego', 'warn');
+      limpiarFormulario();
+      poblarCategorias();
+    }catch(e2){
+      toast('No se pudo guardar. Intenta de nuevo.', 'err');
+    }
   }finally{
     btn.disabled = false; btn.textContent = 'Guardar';
   }
@@ -786,6 +852,8 @@ function limpiarFormulario(){
   document.getElementById('fObs').value = '';
   document.getElementById('fObs2').value = '';
   document.getElementById('fTipoCustom').value = '';
+  document.getElementById('fPresCat').value = '';
+  document.getElementById('fTipoCat').value = 'CV';
   document.getElementById('customCatWrap').classList.add('hidden');
   setNaturaleza('gasto');
 }
@@ -795,9 +863,17 @@ async function syncPending(manual){
   if(pending.length === 0){ if(manual) toast('No hay pendientes', 'ok'); return; }
   const remaining = [];
   let sent = 0;
-  for(const p of pending){
+  for(let i = 0; i < pending.length; i++){
+    const p = pending[i];
     try{ await apiPost(p); sent++; }
-    catch(e){ remaining.push(p); }
+    catch(e){
+      if(p.action === 'crearCategoria'){
+        if(e.red){ remaining.push(...pending.slice(i)); break; } // sin señal: se conserva el orden (categoría antes que su gasto)
+        toast(`No se pudo crear la categoría "${p.nombre}": ${e.message}`, 'err'); // error del servidor: no se reintenta
+        continue;
+      }
+      remaining.push(p);
+    }
   }
   await setPending(remaining);
   if(sent > 0){ toast(`${sent} registro(s) sincronizado(s)`, 'ok'); cargarUltimos(); }
@@ -1339,6 +1415,63 @@ async function eliminarRegistro(){
     toast(e.message, 'err');
   }finally{
     btn.disabled = false; btn.textContent = 'Eliminar registro';
+  }
+}
+
+/* ---------------- Categorías (Ajustes) ---------------- */
+async function cargarCategoriasAjustes(){
+  const sheet = sheetNameFromDate(todayStr());
+  const lbl = document.getElementById('catMesLbl');
+  const lista = document.getElementById('catLista');
+  try{
+    const r = await apiGet('resumen', {sheet});
+    catCache[sheet] = r.categorias.map(c => c.nombre);
+    lbl.innerHTML = `<b>${escHtml(sheet)}</b> · ${r.categorias.length} categorías`;
+    lista.innerHTML = r.categorias.map(c =>
+      `<div class="cat-row"><span class="nm">${escHtml(c.nombre)}</span>${c.tipo ? `<span class="tp">${escHtml(c.tipo)}</span>` : ''}<span class="pr">${fmt.format(c.presupuestado)}</span></div>`
+    ).join('') || '<div class="help-text">Este mes todavía no tiene categorías.</div>';
+  }catch(e){
+    lbl.textContent = 'No se pudieron cargar las categorías (' + e.message + ').';
+    lista.innerHTML = '';
+  }
+}
+
+async function crearCategoriaHandler(){
+  const btn = document.getElementById('btnCrearCat');
+  if(btn.disabled) return; // evita doble toque
+  const nombre = document.getElementById('ncNombre').value.replace(/\s+/g, ' ').trim();
+  const tipo = document.getElementById('ncTipo').value;
+  const presupuesto = parseFloat(document.getElementById('ncPresupuesto').value) || 0;
+  if(!nombre){ toast('Escribe el nombre de la categoría', 'err'); return; }
+  const sheet = sheetNameFromDate(todayStr());
+  const payload = { action:'crearCategoria', sheet, nombre, tipo, presupuesto, idem: generarIdem() };
+
+  btn.disabled = true; btn.textContent = 'Agregando…';
+  try{
+    const r = await apiPost(payload);
+    toast(r.yaExistia ? `"${r.nombre}" ya existía en ${sheet}` : `Categoría "${nombre}" agregada a ${sheet}`, r.yaExistia ? 'warn' : 'ok');
+    document.getElementById('ncNombre').value = '';
+    document.getElementById('ncPresupuesto').value = '';
+    delete catCache[sheet];
+    cargarCategoriasAjustes();
+    poblarCategorias();
+  }catch(e){
+    if(e.red){
+      try{
+        const pending = await getPending();
+        pending.push(payload);
+        await setPending(pending);
+        addCustomCategoria(nombre);
+        toast('Sin conexión: se creará en el Sheet cuando vuelva la señal', 'warn');
+        document.getElementById('ncNombre').value = '';
+        document.getElementById('ncPresupuesto').value = '';
+        poblarCategorias();
+      }catch(e2){ toast('No se pudo guardar. Intenta de nuevo.', 'err'); }
+    }else{
+      toast(e.message, 'err');
+    }
+  }finally{
+    btn.disabled = false; btn.textContent = 'Agregar categoría';
   }
 }
 
