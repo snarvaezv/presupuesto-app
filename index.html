@@ -746,6 +746,11 @@ function setNaturaleza(n){
   document.getElementById('btnIngreso').classList.toggle('active-ingreso', n==='ingreso');
 }
 
+// Orden alfabético en español (ignora mayúsculas y tildes: "Ánimo" va junto a "Animal").
+function ordenarCategorias(lista){
+  return [...lista].sort((a,b) => a.localeCompare(b, 'es', { sensitivity:'base' }));
+}
+
 function getCustomCategorias(){
   try{ return JSON.parse(localStorage.getItem('presupuesto_custom_cats') || '[]'); }
   catch(e){ return []; }
@@ -773,7 +778,7 @@ async function poblarCategorias(){
     }
   }
   const custom = getCustomCategorias().filter(c => !cats.includes(c));
-  const opciones = [...cats, ...custom];
+  const opciones = ordenarCategorias([...cats, ...custom]);
   sel.innerHTML = opciones.map(c=>`<option value="${c}">${c}</option>`).join('')
     + `<option value="__custom__">+ Categoría nueva…</option>`;
   onTipoChange();
@@ -1333,7 +1338,8 @@ async function poblarCategoriasEdit(sheetName, tipoActual){
   }
   const custom = getCustomCategorias().filter(c => !cats.includes(c));
   let opciones = [...cats, ...custom];
-  if(!opciones.includes(tipoActual)) opciones = [tipoActual, ...opciones];
+  if(!opciones.includes(tipoActual)) opciones.push(tipoActual);
+  opciones = ordenarCategorias(opciones);
   const sel = document.getElementById('eTipo');
   sel.innerHTML = opciones.map(c=>`<option value="${c}">${c}</option>`).join('');
   sel.value = tipoActual;
